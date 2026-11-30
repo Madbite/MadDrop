@@ -5,7 +5,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtCore import QEvent, QObject, QSettings, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -19,6 +19,27 @@ from maddrop.ui.main_window import MainWindow
 
 def _default_receive_directory() -> Path:
     return default_receive_directory()
+
+
+class PairingLinkHandler(QObject):
+    """Open `maddrop://` links the system hands to the app.
+
+    Android delivers a scanned link as intent data, which Qt turns into a file
+    open event. On Windows the app is not registered for the scheme, so this
+    normally stays idle there.
+    """
+
+    def __init__(self, window: MainWindow) -> None:
+        super().__init__(window)
+        self.window = window
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.FileOpen:
+            url = event.url()  # type: ignore[attr-defined]
+            if url.isValid() and url.scheme().lower() == "maddrop":
+                self.window.open_pairing_link(url.toString())
+                return True
+        return False
 
 
 def main() -> int:
@@ -59,6 +80,8 @@ def main() -> int:
         download_directory=download_directory,
         profile_store=ProfileStore(app_data_directory() / "profile.json"),
     )
+    # Keep the handler alive for as long as the window: it is parented to it.
+    application.installEventFilter(PairingLinkHandler(window))
     window.show()
     # Paint the window first, then bring discovery up off the UI thread.
     QTimer.singleShot(0, window.start_network)

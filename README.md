@@ -53,11 +53,20 @@ The workflow runs the tests, builds `dist\MadDrop` with PyInstaller, compiles th
 
 An Android build is produced by `.github/workflows/android.yml` (Actions → Android → Run workflow). It is separate from the desktop release so a failure there cannot block a Windows build. The APK is attached as a workflow artifact rather than to a release, because it has not yet been run on a device.
 
-Phones rarely receive mDNS multicast, so discovery can show nothing. Tap the device name in the header → **Connect by address…**, type the Windows machine's IP shown in the dialog, and the laptop appears in the list. The certificate it presents is pinned from then on; if it changes, the app says so instead of trusting it. Saved addresses survive restarts.
+Phones rarely receive mDNS multicast, so discovery can show nothing. There are two ways in without it:
 
-Android needs `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` and `CHANGE_WIFI_MULTICAST_STATE`. The workflow adds them to the generated manifest.
+- On the computer, open the device menu → **Pair a phone (QR code)…** and scan the code with the phone. It encodes `maddrop://<address>:<port>`, so the phone's camera (or MadDrop on the phone) can open it.
+- Or type the address: device menu → **Connect by address…**.
 
-Known gaps before this is genuinely usable on a phone: receiving only works while the app is on screen (Android suspends it otherwise, which needs a foreground service), and files land in private app storage rather than the Downloads folder.
+The certificate the address presents is pinned from then on; if it changes the app says so instead of trusting it. Saved addresses survive restarts.
+
+While the app is open it also runs a foreground service, so receiving keeps working with the screen off or the app in the background. A low-priority "MadDrop is ready" notification is shown for as long as that service runs, and it goes away with the app.
+
+Received files go where the phone's Files app can see them: `Download/MadDrop` where the system still allows direct writes, otherwise `Android/media/<package>/MadDrop`, and private app storage only as a last resort.
+
+Android needs `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` and `POST_NOTIFICATIONS`. The workflow writes the first four into the generated `buildozer.spec`; `scripts/patch_android_project.py` adds the service, the last three permissions and the `maddrop://` link to the generated Gradle project between the two build passes.
+
+Still unproven because no device was available: the APK has never been built, installed or run here, no QR code has been scanned by a real camera, and the foreground service, its notification and the receive-folder choice have not been exercised on Android. Android 14 also limits `dataSync` foreground services to about six hours a day.
 
 ## Accounts and Premium
 

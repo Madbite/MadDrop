@@ -9,7 +9,16 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QSettings, QSize, QThread, QTimer, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QIcon, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QDragEnterEvent,
+    QDropEvent,
+    QIcon,
+    QImage,
+    QPainter,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -51,6 +60,8 @@ from maddrop.core.protocol import (
     PeerDevice,
     parse_address,
 )
+from maddrop.core.qr import encode as encode_qr
+from maddrop.core.qr import pairing_link, parse_pairing_link
 from maddrop.core.sender import PairWorker, SendWorker
 from maddrop.resources import asset_path
 from maddrop.ui.account import AccountDialog, UpsellDialog
@@ -608,6 +619,88 @@ class PairingDialog(QDialog):
             self.reject()
 
 
+QR_DISPLAY_SIZE = 224
+QR_QUIET_ZONE = 4
+
+
+def qr_image(modules: list[list[bool]]) -> QImage:
+    """Paint a QR matrix at a whole-pixel scale so the modules stay crisp."""
+    across = len(modules) + QR_QUIET_ZONE * 2
+    scale = max(2, QR_DISPLAY_SIZE // across)
+    image = QImage(across * scale, across * scale, QImage.Format.Format_RGB32)
+    image.fill(QColor("#ffffff"))
+    painter = QPainter(image)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#080a10"))
+    for row, modules_row in enumerate(modules):
+        for column, dark in enumerate(modules_row):
+            if dark:
+                painter.drawRect(
+                    (column + QR_QUIET_ZONE) * scale,
+                    (row + QR_QUIET_ZONE) * scale,
+                    scale,
+                    scale,
+                )
+    painter.end()
+    return image
+
+
+class PairingQrDialog(QDialog):
+    """A code a phone can scan instead of typing an address by hand."""
+
+    def __init__(self, address: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Pair with a phone")
+        self.setMinimumWidth(dialog_minimum_width(420))
+        self.setModal(True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 24, 26, 22)
+        layout.setSpacing(14)
+
+        title = QLabel("Scan this with a phone")
+        title.setStyleSheet("font-size: 15pt; font-weight: 700;")
+        layout.addWidget(title)
+
+        code = QLabel()
+        code.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if address:
+            host, port = parse_address(address)
+            code.setPixmap(QPixmap.fromImage(qr_image(encode_qr(pairing_link(host, port)))))
+        else:
+            code.setText("MadDrop is not on a network yet, so there is no address to share.")
+            code.setObjectName("muted")
+            code.setWordWrap(True)
+        layout.addWidget(code)
+
+        if address:
+            note = QLabel(
+                "Point the phone's camera at the code, or open MadDrop on the phone "
+                "and choose Connect by address with the address below."
+            )
+            note.setObjectName("muted")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+
+            address_label = QLabel(address)
+            address_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            address_label.setStyleSheet(
+                "font-size: 13pt; font-weight: 650; letter-spacing: 1px; color: #4da3ff;"
+            )
+            address_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            layout.addWidget(address_label)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        done = QPushButton("Done")
+        done.setObjectName("primaryButton")
+        done.clicked.connect(self.accept)
+        buttons.addWidget(done)
+        layout.addLayout(buttons)
+
+
 COMPACT_WIDTH = 980
 
 
@@ -886,6 +979,9 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         by_address = menu.addAction("Connect by address…")
         by_address.triggered.connect(self._connect_by_address)
+        menu.addSeparator()
+        qr_pairing = menu.addAction("Pair a phone (QR code)…")
+        qr_pairing.triggered.connect(self._show_pairing_qr)
         return menu
 
     def _connect_by_address(self) -> None:
@@ -905,6 +1001,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Check the address", str(exc))
             return
         self._last_address = text.strip()
+        self._connect_to(host, port)
+
+    def _connect_to(self, host: str, port: int) -> None:
         self._set_network_status("Connecting…")
         worker = AddressProbe(self.service, host, port)
         worker.found.connect(self._manual_peer_found)
@@ -912,6 +1011,19 @@ class MainWindow(QMainWindow):
         worker.finished.connect(lambda: self._forget_probe(worker))
         self._probe_workers.append(worker)
         worker.start()
+
+    def _show_pairing_qr(self) -> None:
+        """The opposite direction: this device shows a code for a phone."""
+        PairingQrDialog(self.service.address_label(), self).exec()
+
+    def open_pairing_link(self, text: str) -> None:
+        """A scanned `maddrop://` link handed over by the system."""
+        try:
+            host, port = parse_pairing_link(text)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Check the pairing link", str(exc))
+            return
+        self._connect_to(host, port)
 
     def _forget_probe(self, worker: AddressProbe) -> None:
         if worker in self._probe_workers:

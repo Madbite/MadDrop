@@ -46,6 +46,62 @@ class PlatformTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ANDROID_ARGUMENT": "/data/x"}):
             self.assertEqual(platform_support.dialog_minimum_width(470), 320)
 
+    def test_android_package_name_is_read_from_the_data_path(self) -> None:
+        with mock.patch.object(
+            platform_support,
+            "data_directory",
+            return_value=Path("/data/user/0/org.example.maddrop/files/MadDrop"),
+        ):
+            self.assertEqual(platform_support.android_package_name(), "org.example.maddrop")
+        with mock.patch.object(
+            platform_support, "data_directory", return_value=Path("/data/data/com.example/files")
+        ):
+            self.assertEqual(platform_support.android_package_name(), "com.example")
+        with mock.patch.object(
+            platform_support, "data_directory", return_value=Path("/tmp/not-android")
+        ):
+            self.assertEqual(platform_support.android_package_name(), "")
+
+    def test_android_saves_where_the_files_app_can_find_it(self) -> None:
+        with mock.patch.dict(os.environ, {"ANDROID_ARGUMENT": "/data/x"}):
+            with mock.patch.object(
+                platform_support,
+                "ANDROID_DOWNLOAD_FOLDERS",
+                ("/storage/emulated/0/Download",),
+            ):
+                with mock.patch.object(platform_support, "_is_writable", return_value=True):
+                    self.assertEqual(
+                        platform_support.default_receive_directory(),
+                        Path("/storage/emulated/0/Download/MadDrop"),
+                    )
+
+    def test_android_uses_the_media_folder_when_download_is_blocked(self) -> None:
+        def only_media(path: Path) -> bool:
+            return "Android/media" in str(path)
+
+        with mock.patch.dict(os.environ, {"ANDROID_ARGUMENT": "/data/x"}):
+            with mock.patch.object(platform_support, "_is_writable", side_effect=only_media):
+                with mock.patch.object(
+                    platform_support,
+                    "data_directory",
+                    return_value=Path("/data/user/0/org.maddrop/files"),
+                ):
+                    self.assertEqual(
+                        platform_support.default_receive_directory(),
+                        Path("/storage/emulated/0/Android/media/org.maddrop/MadDrop"),
+                    )
+
+    def test_android_falls_back_to_private_storage_last(self) -> None:
+        private = Path("/data/user/0/org.maddrop/files")
+        with mock.patch.dict(os.environ, {"ANDROID_ARGUMENT": "/data/x"}):
+            with mock.patch.object(platform_support, "_is_writable", return_value=False):
+                with mock.patch.object(
+                    platform_support, "data_directory", return_value=private
+                ):
+                    self.assertEqual(
+                        platform_support.default_receive_directory(), private / "received"
+                    )
+
     def test_data_directory_is_created_by_the_identity_layer(self) -> None:
         from maddrop.core.identity import app_data_directory
 

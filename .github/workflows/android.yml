@@ -88,6 +88,11 @@ jobs:
           print("android.permissions =", wanted)
           PY
 
+      - name: Add the background service and the maddrop:// link
+        # The first pass generated the Gradle project; a foreground service and
+        # an intent filter can only be added there, not in buildozer.spec.
+        run: python scripts/patch_android_project.py
+
       - name: Build the APK
         run: |
           set -euo pipefail
