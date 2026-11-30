@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import (
     Property,
     QEasingCurve,
+    QEvent,
     QPoint,
     QPropertyAnimation,
     QRectF,
@@ -38,6 +39,7 @@ class SwipeToSend(QWidget):
         self.setMinimumWidth(230)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
         self._animation = QPropertyAnimation(self, b"progress", self)
         self._animation.setDuration(260)
         self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -100,6 +102,36 @@ class SwipeToSend(QWidget):
             QTimer.singleShot(220, self._reset_and_fire)
         else:
             self._animate_to(0.0)
+
+    def touchEvent(self, event) -> None:
+        """Phones send touch events; they never synthesise the mouse ones."""
+        if not self.isEnabled() or not event.points():
+            super().touchEvent(event)
+            return
+        point = event.points()[0]
+        kind = event.type()
+        if kind == QEvent.Type.TouchBegin:
+            self._animation.stop()
+            self._dragging = True
+            self._set_progress(self._progress_from_x(point.position().x()))
+            event.accept()
+            return
+        if kind in (QEvent.Type.TouchUpdate, QEvent.Type.TouchEnd):
+            if not self._dragging:
+                super().touchEvent(event)
+                return
+            if kind == QEvent.Type.TouchUpdate:
+                self._set_progress(self._progress_from_x(point.position().x()))
+            else:
+                self._dragging = False
+                if self._progress >= SWIPE_THRESHOLD:
+                    self._animate_to(1.0)
+                    QTimer.singleShot(220, self._reset_and_fire)
+                else:
+                    self._animate_to(0.0)
+            event.accept()
+            return
+        super().touchEvent(event)
 
     def keyPressEvent(self, event) -> None:
         if self.isEnabled() and event.key() in (

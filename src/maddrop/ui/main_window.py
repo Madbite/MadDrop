@@ -10,6 +10,7 @@ from PySide6.QtCore import QPoint, QSettings, QSize, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QDialog,
     QFileDialog,
     QFrame,
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
 from maddrop.core.identity import certificate_der, load_private_key
 from maddrop.core.network import LanTransferService
 from maddrop.core.pairing import pairing_code
+from maddrop.core.platform_support import dialog_minimum_width
 from maddrop.core.profile import (
     Profile,
     ProfileStore,
@@ -467,7 +469,7 @@ class IncomingTransferDialog(QDialog):
     def __init__(self, offer: IncomingOffer, download_directory: Path, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Incoming transfer")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(dialog_minimum_width(460))
         self.setModal(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 24, 26, 22)
@@ -530,7 +532,7 @@ class PairingDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Pair device")
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(dialog_minimum_width(420))
         self.setModal(True)
         self._incoming = incoming
         self._finished = False
@@ -599,6 +601,9 @@ class PairingDialog(QDialog):
             self.reject()
 
 
+COMPACT_WIDTH = 980
+
+
 class MainWindow(QMainWindow):
     network_failed = Signal(str)
 
@@ -635,7 +640,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("MadDrop")
         self.setWindowIcon(QIcon(str(asset_path("maddrop.ico"))))
-        self.setMinimumSize(900, 680)
+        self.setMinimumSize(360, 520)
         self.resize(1180, 800)
         self.setStyleSheet(APP_STYLE)
         self._build_ui()
@@ -711,13 +716,14 @@ class MainWindow(QMainWindow):
         intro.addWidget(subtitle)
         outer.addLayout(intro)
 
-        main_row = QHBoxLayout()
-        main_row.setSpacing(18)
+        self.main_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.main_row.setSpacing(18)
         self.send_panel = self._build_send_panel()
         self.devices_panel = self._build_devices_panel()
-        main_row.addWidget(self.send_panel, 11)
-        main_row.addWidget(self.devices_panel, 9)
-        outer.addLayout(main_row, 1)
+        self.main_row.addWidget(self.send_panel, 11)
+        self.main_row.addWidget(self.devices_panel, 9)
+        outer.addLayout(self.main_row, 1)
+        self._apply_compact_layout(self.width() < COMPACT_WIDTH)
 
         self.history_panel = self._build_history_panel()
         outer.addWidget(self.history_panel)
@@ -1300,6 +1306,20 @@ class MainWindow(QMainWindow):
     def _open_receive_folder(self) -> None:
         self.download_directory.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.download_directory)))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._apply_compact_layout(self.width() < COMPACT_WIDTH)
+
+    def _apply_compact_layout(self, compact: bool) -> None:
+        """Phones are tall and narrow: stack the panels instead of shrinking them."""
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if compact
+            else QBoxLayout.Direction.LeftToRight
+        )
+        if self.main_row.direction() != direction:
+            self.main_row.setDirection(direction)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from maddrop.core.platform_support import dialog_minimum_width
 from maddrop.core.profile import Profile, build_profile
 
 class AccountDialog(QDialog):
@@ -21,7 +22,7 @@ class AccountDialog(QDialog):
     def __init__(self, parent: QWidget | None = None, current: Profile | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("MadDrop account")
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(dialog_minimum_width(440))
         self.setModal(True)
         self.profile: Profile | None = None
 
@@ -89,7 +90,7 @@ class UpsellDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Support MadDrop")
-        self.setMinimumWidth(470)
+        self.setMinimumWidth(dialog_minimum_width(470))
         self.setModal(True)
         self.premium_enabled = False
 

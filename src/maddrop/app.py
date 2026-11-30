@@ -5,20 +5,20 @@ import sys
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QStandardPaths, QTimer
+from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from maddrop.core.identity import app_data_directory
 from maddrop.core.network import LanTransferService
+from maddrop.core.platform_support import default_receive_directory
 from maddrop.core.profile import ProfileStore
 from maddrop.resources import asset_path
 from maddrop.ui.main_window import MainWindow
 
 
 def _default_receive_directory() -> Path:
-    downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
-    return Path(downloads or (Path.home() / "Downloads")) / "MadDrop"
+    return default_receive_directory()
 
 
 def main() -> int:
