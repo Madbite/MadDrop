@@ -1,0 +1,106 @@
+name: Android
+
+# Experimental, and deliberately separate from the release workflow so a failure
+# here can never block a desktop build or a published release. The first run is
+# expected to need adjustment: pyside6-android-deploy writes a pysidedeploy.spec
+# and a buildozer.spec on its first pass, which is why this job builds twice.
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "Android architecture"
+        type: choice
+        default: aarch64
+        options:
+          - aarch64
+          - x86_64
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android packages
+        run: |
+          sdkmanager --install "platform-tools" "platforms;android-34" \
+            "build-tools;35.0.0" "ndk;26.1.10909125"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/26.1.10909125" >> "$GITHUB_ENV"
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install "pyside6==6.8.2" buildozer cython
+          pip install qtpip
+
+      - name: Fetch the Android wheels
+        run: |
+          mkdir -p wheels
+          qtpip download PySide6 --android --arch "${{ inputs.arch }}" --outdir wheels
+          ls -l wheels
+
+      - name: First pass, which generates the build files
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          WHEEL_PYSIDE=$(ls wheels/PySide6-*.whl | head -1)
+          WHEEL_SHIBOKEN=$(ls wheels/shiboken6-*.whl | head -1)
+          pyside6-android-deploy \
+            --wheel-pyside="$WHEEL_PYSIDE" \
+            --wheel-shiboken="$WHEEL_SHIBOKEN" \
+            --name MadDrop \
+            --main src/maddrop/__main__.py
+
+      - name: Grant the network permissions the app needs
+        run: |
+          set -euo pipefail
+          SPEC=$(find . -name buildozer.spec | head -1)
+          echo "spec: $SPEC"
+          python - "$SPEC" <<'PY'
+          import pathlib
+          import sys
+
+          wanted = (
+              "INTERNET,ACCESS_NETWORK_STATE,"
+              "ACCESS_WIFI_STATE,CHANGE_WIFI_MULTICAST_STATE"
+          )
+          path = pathlib.Path(sys.argv[1])
+          lines = [
+              line
+              for line in path.read_text().splitlines()
+              if not line.strip().startswith("android.permissions")
+          ]
+          lines.append("android.permissions = " + wanted)
+          path.write_text("\n".join(lines) + "\n")
+          print("android.permissions =", wanted)
+          PY
+
+      - name: Build the APK
+        run: |
+          set -euo pipefail
+          WHEEL_PYSIDE=$(ls wheels/PySide6-*.whl | head -1)
+          WHEEL_SHIBOKEN=$(ls wheels/shiboken6-*.whl | head -1)
+          pyside6-android-deploy \
+            --wheel-pyside="$WHEEL_PYSIDE" \
+            --wheel-shiboken="$WHEEL_SHIBOKEN" \
+            --name MadDrop \
+            --main src/maddrop/__main__.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MadDrop-android-${{ inputs.arch }}
+          path: "**/*.apk"
+          if-no-files-found: error

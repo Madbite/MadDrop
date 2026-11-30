@@ -49,6 +49,16 @@ git push origin v0.2.1
 
 The workflow runs the tests, builds `dist\MadDrop` with PyInstaller, compiles the installer with Inno Setup, and attaches both the versioned and the stable `MadDrop-Setup.exe` to the release.
 
+## Android
+
+An Android build is produced by `.github/workflows/android.yml` (Actions → Android → Run workflow). It is separate from the desktop release so a failure there cannot block a Windows build. The APK is attached as a workflow artifact rather than to a release, because it has not yet been run on a device.
+
+Phones rarely receive mDNS multicast, so discovery can show nothing. Tap the device name in the header → **Connect by address…**, type the Windows machine's IP shown in the dialog, and the laptop appears in the list. The certificate it presents is pinned from then on; if it changes, the app says so instead of trusting it. Saved addresses survive restarts.
+
+Android needs `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` and `CHANGE_WIFI_MULTICAST_STATE`. The workflow adds them to the generated manifest.
+
+Known gaps before this is genuinely usable on a phone: receiving only works while the app is on screen (Android suspends it otherwise, which needs a foreground service), and files land in private app storage rather than the Downloads folder.
+
 ## Accounts and Premium
 
 An account is optional and local: a username and an email address saved to `profile.json` next to the device identity. There is no server, no password, and no verification — nothing leaves the device.
