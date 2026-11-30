@@ -14,7 +14,14 @@ from PySide6.QtCore import QThread, Signal
 
 from .identity import certificate_fingerprint
 from .pairing import PAIR_CODE_DIGITS, sign_pairing_proof
-from .protocol import MAX_FILE_BYTES, MAX_TRANSFER_BYTES, PROTOCOL_VERSION, PeerDevice
+from .protocol import (
+    PAIR_CAPABILITY,
+    MAX_FILE_BYTES,
+    MAX_TRANSFER_BYTES,
+    PROTOCOL_VERSION,
+    PeerDevice,
+    clean_device_name,
+)
 
 CHUNK_SIZE = 256 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -44,6 +51,53 @@ def pinned_connection(
             "The device identity changed. Refresh nearby devices before sending."
         )
     return connection
+
+
+def probe_peer(address: str, port: int, timeout: float = 8.0) -> PeerDevice:
+    """Ask a device at a known address who it is.
+
+    Phones rarely get mDNS multicast through, so this is the path that makes
+    them usable: the certificate arrives on the first contact and is pinned
+    from then on, exactly like a discovered device.
+    """
+    if not address:
+        raise ValueError("Enter the address of the other device.")
+    context = ssl._create_unverified_context()
+    connection = http.client.HTTPSConnection(
+        address, port, timeout=timeout, context=context
+    )
+    try:
+        connection.connect()
+        if connection.sock is None:
+            raise ConnectionError("The device did not answer.")
+        certificate = connection.sock.getpeercert(binary_form=True)
+        if not certificate:
+            raise ConnectionError("The device did not present a certificate.")
+        connection.request("GET", "/v1/info", headers={"Accept": "application/json"})
+        payload = read_json_response(connection.getresponse())
+    except (OSError, http.client.HTTPException) as exc:
+        raise ConnectionError(
+            f"Could not reach {address}:{port}. Check the address, and that "
+            "MadDrop is open on the other device."
+        ) from exc
+    finally:
+        connection.close()
+
+    device_id = payload.get("device_id")
+    if not isinstance(device_id, str) or not device_id or len(device_id) > 64:
+        raise ValueError(
+            "That device is not running a compatible version of MadDrop."
+        )
+    caps = payload.get("caps")
+    return PeerDevice(
+        device_id=device_id,
+        name=clean_device_name(payload.get("name")),
+        platform=str(payload.get("platform", "Device"))[:24],
+        address=address,
+        port=port,
+        fingerprint=certificate_fingerprint(certificate),
+        can_pair=PAIR_CAPABILITY in str(caps).split(","),
+    )
 
 
 def read_json_response(response: http.client.HTTPResponse) -> dict:

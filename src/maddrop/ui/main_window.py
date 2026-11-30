@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QSettings, QSize, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QPoint, QSettings, QSize, QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -43,7 +45,12 @@ from maddrop.core.profile import (
     transfer_limit,
     upgrade,
 )
-from maddrop.core.protocol import IncomingOffer, PairingRequest, PeerDevice
+from maddrop.core.protocol import (
+    IncomingOffer,
+    PairingRequest,
+    PeerDevice,
+    parse_address,
+)
 from maddrop.core.sender import PairWorker, SendWorker
 from maddrop.resources import asset_path
 from maddrop.ui.account import AccountDialog, UpsellDialog
@@ -604,8 +611,28 @@ class PairingDialog(QDialog):
 COMPACT_WIDTH = 980
 
 
+class AddressProbe(QThread):
+    """Looks up a device by address without blocking the window."""
+
+    found = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, service: LanTransferService, host: str, port: int) -> None:
+        super().__init__()
+        self.service = service
+        self.host = host
+        self.port = port
+
+    def run(self) -> None:
+        try:
+            self.found.emit(self.service.connect_to_device(self.host, self.port))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class MainWindow(QMainWindow):
     network_failed = Signal(str)
+    address_ready = Signal(str)
 
     def __init__(
         self,
@@ -637,6 +664,11 @@ class MainWindow(QMainWindow):
         )
         self._network_starting = False
         self.network_failed.connect(self._network_unavailable)
+        self.address_ready.connect(self._show_address)
+        self._manual_peers: dict[str, PeerDevice] = {}
+        self._probe_workers: list[AddressProbe] = []
+        self._last_address = ""
+        self._load_manual_peers()
 
         self.setWindowTitle("MadDrop")
         self.setWindowIcon(QIcon(str(asset_path("maddrop.ico"))))
@@ -851,7 +883,102 @@ class MainWindow(QMainWindow):
         folder.triggered.connect(self._choose_receive_folder)
         open_folder = menu.addAction("Open receive folder")
         open_folder.triggered.connect(self._open_receive_folder)
+        menu.addSeparator()
+        by_address = menu.addAction("Connect by address…")
+        by_address.triggered.connect(self._connect_by_address)
         return menu
+
+    def _connect_by_address(self) -> None:
+        own = self.service.address_label() or "starting up"
+        label = (
+            "Enter the other device's address.\n\n"
+            f"This device is reachable at {own}"
+        )
+        text, accepted = QInputDialog.getText(
+            self, "Connect by address", label, text=self._last_address
+        )
+        if not accepted or not text.strip():
+            return
+        try:
+            host, port = parse_address(text)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Check the address", str(exc))
+            return
+        self._last_address = text.strip()
+        self._set_network_status("Connecting…")
+        worker = AddressProbe(self.service, host, port)
+        worker.found.connect(self._manual_peer_found)
+        worker.failed.connect(self._manual_peer_failed)
+        worker.finished.connect(lambda: self._forget_probe(worker))
+        self._probe_workers.append(worker)
+        worker.start()
+
+    def _forget_probe(self, worker: AddressProbe) -> None:
+        if worker in self._probe_workers:
+            self._probe_workers.remove(worker)
+        worker.deleteLater()
+
+    def _manual_peer_found(self, peer: PeerDevice) -> None:
+        previous = self._manual_peers.get(peer.device_id)
+        if previous is not None and previous.fingerprint != peer.fingerprint:
+            # Same device id, different certificate: say so rather than trust it.
+            peer = replace(peer, identity_changed=True)
+        self._manual_peers[peer.device_id] = peer
+        self._save_manual_peers()
+        self.selected_device_id = peer.device_id
+        # The address we just verified wins over any stale entry.
+        self.devices[peer.device_id] = peer
+        self._render_devices()
+        self._set_network_status(f"Connected to {peer.name}")
+
+    def _manual_peer_failed(self, message: str) -> None:
+        self._set_network_status("Address not reachable")
+        QMessageBox.warning(self, "Could not connect", message)
+
+    def _show_address(self, label: str) -> None:
+        self.statusBar().showMessage(f"This device is reachable at {label}", 15000)
+
+    def _save_manual_peers(self) -> None:
+        payload = [
+            {
+                "address": peer.address,
+                "port": peer.port,
+                "device_id": peer.device_id,
+                "name": peer.name,
+                "platform": peer.platform,
+                "fingerprint": peer.fingerprint,
+            }
+            for peer in self._manual_peers.values()
+        ]
+        self.settings.setValue("manual/peers", json.dumps(payload))
+        self.settings.sync()
+
+    def _load_manual_peers(self) -> None:
+        raw = self.settings.value("manual/peers", "")
+        if not isinstance(raw, str) or not raw:
+            return
+        try:
+            entries = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(entries, list):
+            return
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                peer = PeerDevice(
+                    device_id=str(entry["device_id"])[:64],
+                    name=str(entry["name"])[:48] or "Saved device",
+                    platform=str(entry.get("platform", "Device"))[:24],
+                    address=str(entry["address"]),
+                    port=int(entry["port"]),
+                    fingerprint=str(entry["fingerprint"]).lower(),
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+            if len(peer.fingerprint) == 64 and peer.address and peer.device_id:
+                self._manual_peers[peer.device_id] = peer
 
     def start_network(self) -> None:
         """Start discovery off the UI thread so the window stays instant."""
@@ -867,6 +994,9 @@ class MainWindow(QMainWindow):
     def _start_network_worker(self) -> None:
         try:
             self.service.start()
+            label = self.service.address_label()
+            if label:
+                self.address_ready.emit(label)
         except Exception as exc:
             self.network_failed.emit(str(exc))
         finally:
@@ -907,7 +1037,14 @@ class MainWindow(QMainWindow):
         return row
 
     def _update_devices(self, devices: list[PeerDevice]) -> None:
-        self.devices = {peer.device_id: peer for peer in devices}
+        discovered = {peer.device_id: peer for peer in devices}
+        # A discovered peer carries a fresher address, but the saved entry stays:
+        # it is the fallback when discovery is blocked, and it remembers which
+        # certificate this address had last time.
+        self.devices = {**self._manual_peers, **discovered}
+        self._render_devices()
+
+    def _render_devices(self) -> None:
         if self.selected_device_id not in self.devices:
             self.selected_device_id = None
         while self.device_list_layout.count():

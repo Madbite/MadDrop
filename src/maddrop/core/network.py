@@ -23,8 +23,11 @@ from .identity import ensure_tls_identity, local_ipv4_address, server_tls_contex
 from .inspection import inspect_file
 from .pairing import TrustStore, pairing_code, verify_pairing_proof
 from .protocol import (
+    DEFAULT_PORT,
     MAX_OFFER_BYTES,
+    PAIR_CAPABILITY,
     PAIR_REQUEST_BYTES,
+    PROTOCOL_VERSION,
     FileOffer,
     IncomingOffer,
     PairClaim,
@@ -111,6 +114,26 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
         if length < 0 or length > maximum:
             raise ValueError("Request size is outside the allowed limit.")
         return length
+
+    def do_GET(self) -> None:
+        if self.path == "/v1/info":
+            self._handle_info()
+        else:
+            self._respond(404, {"error": "Not found."})
+
+    def _handle_info(self) -> None:
+        """Public identity, so a device can be added by address alone."""
+        service = self.controller
+        self._respond(
+            200,
+            {
+                "version": PROTOCOL_VERSION,
+                "device_id": service.device_id,
+                "name": service.display_name,
+                "platform": platform.system()[:24],
+                "caps": PAIR_CAPABILITY,
+            },
+        )
 
     def do_POST(self) -> None:
         if self.path == "/v1/offers":
@@ -291,7 +314,12 @@ class LanTransferService(QObject):
             # listening server is left behind to tear down.
             address = local_ipv4_address()
             self.download_directory.mkdir(parents=True, exist_ok=True)
-            self._server = _ThreadingHTTPServer(("0.0.0.0", 0), self)
+            try:
+                # A predictable port makes "connect by address" a single field,
+                # and phones cannot rely on mDNS discovery at all.
+                self._server = _ThreadingHTTPServer(("0.0.0.0", DEFAULT_PORT), self)
+            except OSError:
+                self._server = _ThreadingHTTPServer(("0.0.0.0", 0), self)
             self._server.socket = server_tls_context(
                 self.certificate_path, self.private_key_path
             ).wrap_socket(self._server.socket, server_side=True)
@@ -314,6 +342,30 @@ class LanTransferService(QObject):
         except Exception:
             self.stop()
             raise
+
+    @property
+    def port(self) -> int:
+        server = self._server
+        return int(server.server_address[1]) if server is not None else 0
+
+    def address_label(self) -> str:
+        """The address another device can type, for when discovery is blocked."""
+        if self._server is None:
+            return ""
+        try:
+            address = local_ipv4_address()
+        except OSError:
+            return ""
+        return f"{address}:{self.port}"
+
+    def connect_to_device(self, host: str, port: int | None = None) -> PeerDevice:
+        """Reach a device by address when discovery cannot see it."""
+        from .sender import probe_peer
+
+        peer = probe_peer(host.strip(), port or DEFAULT_PORT)
+        if peer.device_id == self.device_id:
+            raise ValueError("That address is this device.")
+        return self._with_trust(peer)
 
     def _make_service_info(self, address: str) -> ServiceInfo:
         service_name = f"MadDrop-{self.device_id}._maddrop._tcp.local."

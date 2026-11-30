@@ -10,6 +10,7 @@ from typing import Any
 from .identity import certificate_fingerprint
 
 PROTOCOL_VERSION = 1
+DEFAULT_PORT = 47731
 MAX_OFFER_BYTES = 1024 * 1024
 PAIR_REQUEST_BYTES = 16 * 1024
 MAX_FILES_PER_TRANSFER = 100
@@ -91,6 +92,27 @@ def supports_pairing(properties: dict[bytes, Any]) -> bool:
     if isinstance(value, bytes):
         value = value.decode("utf-8", errors="replace")
     return PAIR_CAPABILITY in str(value).split(",")
+
+
+def parse_address(text: str) -> tuple[str, int]:
+    """Accept `host` or `host:port`, defaulting to MadDrop's usual port."""
+    value = text.strip()
+    if not value:
+        raise ValueError("Enter the address of the other device.")
+    if value.count(":") == 1:
+        host, _, raw_port = value.partition(":")
+        host = host.strip()
+        try:
+            port = int(raw_port)
+        except ValueError as exc:
+            raise ValueError("The port must be a number between 1 and 65535.") from exc
+        if not 1 <= port <= 65535:
+            raise ValueError("The port must be a number between 1 and 65535.")
+    else:
+        host, port = value, DEFAULT_PORT
+    if not host or any(character.isspace() for character in host):
+        raise ValueError("Enter an address like 192.168.1.20 or 192.168.1.20:47731.")
+    return host, port
 
 
 def clean_device_name(value: Any, fallback: str = "Nearby device") -> str:
