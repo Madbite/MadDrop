@@ -15,9 +15,10 @@ from pathlib import Path
 
 APP_DIRECTORY_NAME = "MadDrop"
 
-# Public folders an app may write to, most useful first. Android 10 and later
-# block the first two, and the write probe below then falls through.
-ANDROID_DOWNLOAD_FOLDERS = ("/storage/emulated/0/Download", "/sdcard/Download")
+# Where an app may still write something the Files app shows, best first: the
+# public Download folder on older releases, `Android/media` from Android 10 on.
+# The write probe below keeps whichever one the phone actually allows.
+ANDROID_DOWNLOAD = "/storage/emulated/0/Download"
 ANDROID_MEDIA_ROOT = "/storage/emulated/0/Android/media"
 
 
@@ -71,22 +72,14 @@ def android_package_name() -> str:
     It looks like `/data/data/<package>/...` or `/data/user/0/<package>/...`,
     which is all MadDrop needs to name its folder under `Android/media`.
     """
-    try:
-        parts = data_directory().parts
-    except OSError:
-        return ""
-    for index, part in enumerate(parts):
-        if part != "data":
+    parts = data_directory().parts
+    for index in range(len(parts) - 2):
+        if parts[index] != "data":
             continue
-        following = parts[index + 1] if index + 2 < len(parts) else ""
-        if following == "data":
+        if parts[index + 1] == "data":
             return parts[index + 2]
-        if (
-            following == "user"
-            and index + 3 < len(parts)
-            and parts[index + 2].isdigit()
-        ):
-            return parts[index + 3]
+        if parts[index + 1] == "user" and parts[index + 2].isdigit():
+            return parts[index + 3] if index + 3 < len(parts) else ""
     return ""
 
 
@@ -109,14 +102,9 @@ def _is_writable(directory: Path) -> bool:
 
 def android_public_directory() -> Path | None:
     """The first folder the phone will let MadDrop write to, or nothing."""
-    for root in ANDROID_DOWNLOAD_FOLDERS:
-        candidate = Path(root) / APP_DIRECTORY_NAME
-        if _is_writable(candidate):
-            return candidate
-    media = android_media_directory()
-    if media is not None:
-        candidate = media / APP_DIRECTORY_NAME
-        if _is_writable(candidate):
+    for root in (Path(ANDROID_DOWNLOAD), android_media_directory()):
+        candidate = None if root is None else root / APP_DIRECTORY_NAME
+        if candidate is not None and _is_writable(candidate):
             return candidate
     return None
 
@@ -124,7 +112,7 @@ def android_public_directory() -> Path | None:
 def default_receive_directory() -> Path:
     """Where received files land when the user has not chosen a folder."""
     if is_mobile():
-        public = android_public_directory()
+        public = android_public_directory() if is_android() else None
         if public is not None:
             return public
         return data_directory() / "received"

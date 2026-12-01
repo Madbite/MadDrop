@@ -60,7 +60,9 @@ Phones rarely receive mDNS multicast, so discovery can show nothing. There are t
 
 The certificate the address presents is pinned from then on; if it changes the app says so instead of trusting it. Saved addresses survive restarts.
 
-While the app is open it also runs a foreground service, so receiving keeps working with the screen off or the app in the background. A low-priority "MadDrop is ready" notification is shown for as long as that service runs, and it goes away with the app.
+While the app is open it also runs a foreground service, so receiving keeps working with the screen off or the app in the background. A low-priority "MadDrop is ready" notification is shown for as long as that service runs; it survives rotation, and goes away when MadDrop is swiped off the screen.
+
+The build refuses to publish an APK whose manifest has lost the service, its permission or the `maddrop://` link, because the second deploy pass rewrites the generated Gradle project.
 
 Received files go where the phone's Files app can see them: `Download/MadDrop` where the system still allows direct writes, otherwise `Android/media/<package>/MadDrop`, and private app storage only as a last resort.
 

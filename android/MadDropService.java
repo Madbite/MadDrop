@@ -19,6 +19,12 @@ import android.os.IBinder;
  * no wake lock and does not touch the network itself: Qt keeps doing the work,
  * the service only stops Android from freezing it.
  *
+ * It is started from the Activity and deliberately never stopped from there:
+ * Android destroys the Activity when it rotates the screen or reclaims memory,
+ * and stopping then would end background receiving for the rest of the session.
+ * The service arrives with the task and leaves with it (the default
+ * `android:stopWithTask`), so swiping MadDrop away still shuts it down.
+ *
  * `scripts/patch_android_project.py` copies this file into the generated Gradle
  * project and replaces the package line above with the app's own package.
  */
@@ -41,14 +47,6 @@ public class MadDropService extends Service {
         }
     }
 
-    /** Stop the service so the notification goes away with the app. */
-    public static void stop(Context context) {
-        try {
-            context.stopService(new Intent(context, MadDropService.class));
-        } catch (RuntimeException ignored) {
-        }
-    }
-
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -64,16 +62,6 @@ public class MadDropService extends Service {
     public void onCreate() {
         super.onCreate();
         showNotification();
-    }
-
-    @Override
-    public void onDestroy() {
-        if (Build.VERSION.SDK_INT >= 24) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-        } else {
-            stopForeground(true);
-        }
-        super.onDestroy();
     }
 
     private void showNotification() {

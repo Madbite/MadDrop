@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from maddrop.core import qr
 from maddrop.core.qr import LINK_SCHEME, encode, pairing_link, parse_pairing_link
 
 # Verified against an independent decoder (zxing-cpp) when this encoder was
@@ -73,6 +74,12 @@ class QrEncodingTests(unittest.TestCase):
 
     def test_known_link_matches_the_verified_code(self) -> None:
         self.assertEqual(as_rows(encode(pairing_link("192.168.1.20", 47731))), PAIRING_MATRIX)
+
+    def test_balance_penalty_matches_the_spec(self) -> None:
+        self.assertEqual(qr._balance_penalty(50, 100), 0)
+        self.assertEqual(qr._balance_penalty(51, 100), 0)
+        self.assertEqual(qr._balance_penalty(55, 100), 10)
+        self.assertEqual(qr._balance_penalty(0, 100), 100)
 
     def test_encoding_is_repeatable(self) -> None:
         first = encode(pairing_link("10.0.0.5", 47731))

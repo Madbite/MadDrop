@@ -66,6 +66,7 @@ class PatchProjectTests(unittest.TestCase):
         for permission in patcher.PERMISSIONS:
             self.assertIn(permission, manifest)
         self.assertIn('android:name=".MadDropService"', manifest)
+        self.assertIn('android:stopWithTask="true"', manifest)
         self.assertIn('android:foregroundServiceType="dataSync"', manifest)
         self.assertIn('android:scheme="maddrop"', manifest)
         self.assertEqual(manifest.count("<application"), 1)
@@ -76,7 +77,9 @@ class PatchProjectTests(unittest.TestCase):
 
         activity = self.activity.read_text(encoding="utf-8")
         self.assertIn("MadDropService.start(this);", activity)
-        self.assertIn("MadDropService.stop(this);", activity)
+        # Nothing may stop it from the Activity: a rotation or memory pressure
+        # calls onDestroy, and stopping there ends background receiving.
+        self.assertNotIn("MadDropService.stop(", activity)
         # The original super calls must survive, and only once each.
         self.assertEqual(activity.count("super.onCreate(savedInstanceState);"), 1)
         self.assertEqual(activity.count("super.onDestroy();"), 1)
@@ -98,9 +101,28 @@ class PatchProjectTests(unittest.TestCase):
         activity = self.activity.read_text(encoding="utf-8")
         self.assertIn("MadDropService.start(this);", activity)
         self.assertIn("protected void onCreate(", activity)
-        self.assertIn("MadDropService.stop(this);", activity)
-        self.assertIn("public void onDestroy()", activity)
+        self.assertNotIn("MadDropService.stop(", activity)
         self.assertEqual(activity.count("{"), activity.count("}"))
+
+    def test_a_prefix_permission_does_not_hide_the_plain_one(self) -> None:
+        # FOREGROUND_SERVICE is a prefix of FOREGROUND_SERVICE_DATA_SYNC, so a
+        # substring test would think the plain permission was already declared.
+        manifest = self.manifest.read_text(encoding="utf-8").replace(
+            "    <uses-permission",
+            '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n'
+            "    <uses-permission",
+            1,
+        )
+        self.manifest.write_text(manifest, encoding="utf-8")
+        patcher.patch(self.root)
+        patched = self.manifest.read_text(encoding="utf-8")
+        self.assertEqual(
+            patched.count('android:name="android.permission.FOREGROUND_SERVICE"'), 1
+        )
+        self.assertEqual(
+            patched.count('android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"'),
+            1,
+        )
 
     def test_a_missing_project_is_reported(self) -> None:
         with self.assertRaises(RuntimeError):

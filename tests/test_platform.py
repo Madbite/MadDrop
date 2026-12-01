@@ -65,9 +65,7 @@ class PlatformTests(unittest.TestCase):
     def test_android_saves_where_the_files_app_can_find_it(self) -> None:
         with mock.patch.dict(os.environ, {"ANDROID_ARGUMENT": "/data/x"}):
             with mock.patch.object(
-                platform_support,
-                "ANDROID_DOWNLOAD_FOLDERS",
-                ("/storage/emulated/0/Download",),
+                platform_support, "ANDROID_DOWNLOAD", "/storage/emulated/0/Download"
             ):
                 with mock.patch.object(platform_support, "_is_writable", return_value=True):
                     self.assertEqual(
@@ -101,6 +99,21 @@ class PlatformTests(unittest.TestCase):
                     self.assertEqual(
                         platform_support.default_receive_directory(), private / "received"
                     )
+
+    def test_ios_never_looks_in_android_folders(self) -> None:
+        def refuse(path: Path) -> bool:
+            raise AssertionError(f"probed {path} on iOS")
+
+        with mock.patch.object(platform_support, "is_ios", return_value=True):
+            with mock.patch.object(platform_support, "is_android", return_value=False):
+                with mock.patch.object(platform_support, "_is_writable", side_effect=refuse):
+                    with mock.patch.object(
+                        platform_support, "data_directory", return_value=Path("/ios/data")
+                    ):
+                        self.assertEqual(
+                            platform_support.default_receive_directory(),
+                            Path("/ios/data/received"),
+                        )
 
     def test_data_directory_is_created_by_the_identity_layer(self) -> None:
         from maddrop.core.identity import app_data_directory

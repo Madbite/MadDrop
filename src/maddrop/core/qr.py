@@ -320,6 +320,11 @@ def _build(version: int, codewords: bytearray, mask: int) -> list[list[bool]]:
     return modules
 
 
+def _balance_penalty(dark: int, total: int) -> int:
+    """Rule 4: every 5% the dark share strays from half costs ten points."""
+    return abs(dark * 20 - total * 10) // total * 10
+
+
 def _penalty(modules: list[list[bool]]) -> int:
     size = len(modules)
     lines = [list(row) for row in modules]
@@ -364,9 +369,7 @@ def _penalty(modules: list[list[bool]]) -> int:
                 score += 40
 
     dark = sum(1 for row in modules for module in row)
-    total = size * size
-    balanced = (abs(dark * 20 - total * 10) + total - 1) // total - 1
-    return score + balanced * 10
+    return score + _balance_penalty(dark, size * size)
 
 
 def encode(text: str) -> list[list[bool]]:

@@ -623,10 +623,14 @@ QR_DISPLAY_SIZE = 224
 QR_QUIET_ZONE = 4
 
 
-def qr_image(modules: list[list[bool]]) -> QImage:
-    """Paint a QR matrix at a whole-pixel scale so the modules stay crisp."""
+def qr_image(modules: list[list[bool]], device_ratio: float = 1.0) -> QImage:
+    """Paint a QR matrix at a whole-pixel scale so the modules stay crisp.
+
+    The scale follows the screen's pixel ratio, otherwise a high-DPI screen would
+    draw the code at half the size the dialog asks for.
+    """
     across = len(modules) + QR_QUIET_ZONE * 2
-    scale = max(2, QR_DISPLAY_SIZE // across)
+    scale = max(2, round(QR_DISPLAY_SIZE * device_ratio / across))
     image = QImage(across * scale, across * scale, QImage.Format.Format_RGB32)
     image.fill(QColor("#ffffff"))
     painter = QPainter(image)
@@ -642,6 +646,7 @@ def qr_image(modules: list[list[bool]]) -> QImage:
                     scale,
                 )
     painter.end()
+    image.setDevicePixelRatio(device_ratio)
     return image
 
 
@@ -666,7 +671,11 @@ class PairingQrDialog(QDialog):
         code.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if address:
             host, port = parse_address(address)
-            code.setPixmap(QPixmap.fromImage(qr_image(encode_qr(pairing_link(host, port)))))
+            code.setPixmap(
+                QPixmap.fromImage(
+                    qr_image(encode_qr(pairing_link(host, port)), self.devicePixelRatioF())
+                )
+            )
         else:
             code.setText("MadDrop is not on a network yet, so there is no address to share.")
             code.setObjectName("muted")

@@ -20,6 +20,7 @@ SERVICE_CLASS = "MadDropService"
 SERVICE_ELEMENT = (
     '        <service android:name=".MadDropService"'
     ' android:exported="false"'
+    ' android:stopWithTask="true"'
     ' android:foregroundServiceType="dataSync" />\n'
 )
 PERMISSIONS = (
@@ -43,11 +44,9 @@ START_BLOCK = (
     '            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 47731);\n'
     "        }\n"
 )
-STOP_CALL = "        MadDropService.stop(this);\n"
 _PACKAGE_PATTERN = re.compile(r'package\s*=\s*"([\w.]+)"')
 _JAVA_PACKAGE_PATTERN = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
 _SUPER_ON_CREATE = re.compile(r"super\.onCreate\([^;]*\);\n")
-_SUPER_ON_DESTROY = re.compile(r"super\.onDestroy\([^;]*\);\n")
 
 
 def find_generated_project(root: Path) -> tuple[Path, Path]:
@@ -87,7 +86,9 @@ def install_service_source(directory: Path, package: str) -> Path | None:
 
 
 def add_permissions(text: str) -> str:
-    missing = [name for name in PERMISSIONS if name not in text]
+    # Match the whole attribute: FOREGROUND_SERVICE is a prefix of
+    # FOREGROUND_SERVICE_DATA_SYNC, so a plain "in text" test misses one.
+    missing = [name for name in PERMISSIONS if f'android:name="{name}"' not in text]
     if not missing:
         return text
     lines = "".join(f'    <uses-permission android:name="{name}" />\n' for name in missing)
@@ -123,38 +124,26 @@ def _insert_method(block: str, method: str) -> str:
 
 
 def start_service_in_activity(text: str) -> str:
-    """Start the service when the window opens, and stop it when it closes."""
-    updated = text
-    if START_CALL.strip() not in updated:
-        match = _SUPER_ON_CREATE.search(updated)
-        if match is not None:
-            updated = (
-                updated[: match.end()] + START_BLOCK + updated[match.end() :]
-            )
-        else:
-            updated = _insert_method(
-                updated,
-                "\n    @Override\n"
-                "    protected void onCreate(android.os.Bundle savedInstanceState) {\n"
-                "        super.onCreate(savedInstanceState);\n"
-                + START_BLOCK
-                + "    }\n",
-            )
+    """Start the service when the window opens.
 
-    if STOP_CALL.strip() not in updated:
-        match = _SUPER_ON_DESTROY.search(updated)
-        if match is not None:
-            updated = updated[: match.start()] + STOP_CALL + updated[match.start() :]
-        else:
-            updated = _insert_method(
-                updated,
-                "\n    @Override\n"
-                "    public void onDestroy() {\n"
-                + STOP_CALL
-                + "        super.onDestroy();\n"
-                "    }\n",
-            )
-    return updated
+    Nothing stops it from the Activity: Android destroys the Activity when it
+    rotates the screen or reclaims memory, and a stop there would silently end
+    background receiving for the rest of the session. The service goes away with
+    the task instead (`android:stopWithTask`, which defaults to true).
+    """
+    if START_CALL.strip() in text:
+        return text
+    match = _SUPER_ON_CREATE.search(text)
+    if match is not None:
+        return text[: match.end()] + START_BLOCK + text[match.end() :]
+    return _insert_method(
+        text,
+        "\n    @Override\n"
+        "    protected void onCreate(android.os.Bundle savedInstanceState) {\n"
+        "        super.onCreate(savedInstanceState);\n"
+        + START_BLOCK
+        + "    }\n",
+    )
 
 
 def patch(root: Path) -> list[str]:

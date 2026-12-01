@@ -104,6 +104,27 @@ jobs:
             --name MadDrop \
             --main src/maddrop/__main__.py
 
+      - name: Check the APK still receives in the background
+        # Pass two rewrites the Gradle project, so prove the service and the
+        # maddrop:// link survived into the manifest of the APK that ships.
+        run: |
+          set -euo pipefail
+          APK=$(find . -name '*.apk' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
+          if [ -z "$APK" ]; then
+            echo "::error::No APK was built."
+            exit 1
+          fi
+          echo "apk: $APK"
+          AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}" -name aapt2 -type f | sort -V | tail -1)
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" | tee /tmp/manifest.txt
+          for needle in 'MadDropService' '="maddrop"' 'FOREGROUND_SERVICE_DATA_SYNC'; do
+            if ! grep -qF -- "$needle" /tmp/manifest.txt; then
+              echo "::error::The built APK has no $needle, so it cannot receive in the background."
+              exit 1
+            fi
+          done
+          echo "The APK carries the service, its permission and the maddrop:// link."
+
       - uses: actions/upload-artifact@v4
         with:
           name: MadDrop-android-${{ inputs.arch }}
