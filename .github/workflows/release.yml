@@ -23,6 +23,23 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $fields = [ordered]@{
+            'pyproject.toml'          = (Select-String -Path pyproject.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+            'src/maddrop/__init__.py' = (Select-String -Path src/maddrop/__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+            'scripts/MadDrop.iss'     = (Select-String -Path scripts/MadDrop.iss -Pattern '#define AppVersion "([^"]+)"').Matches[0].Groups[1].Value
+          }
+          $wrong = $fields.GetEnumerator() | Where-Object { $_.Value -ne $tag }
+          if ($wrong) {
+            $wrong | ForEach-Object { Write-Host "::error file=$($_.Key)::$($_.Key) says $($_.Value), but the tag is v$tag" }
+            throw "The tag and the app version disagree, so the installer would be mislabelled."
+          }
+          Write-Host "v$tag matches every version field."
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
