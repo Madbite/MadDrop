@@ -1,0 +1,11 @@
+<!-- Used by buildozer.spec's android.manifest.intent_filters.
+
+     The phone's camera hands a scanned `maddrop://<address>:<port>` code to
+     MadDrop as a VIEW intent, which Qt delivers to the app as a file-open event.
+     Only the maddrop scheme is claimed, so no other link opens the app. -->
+<intent-filter>
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="maddrop" />
+</intent-filter>

@@ -1,9 +1,13 @@
 name: Android
 
 # Experimental, and deliberately separate from the release workflow so a failure
-# here can never block a desktop build or a published release. The first run is
-# expected to need adjustment: pyside6-android-deploy writes a pysidedeploy.spec
-# and a buildozer.spec on its first pass, which is why this job builds twice.
+# here can never block a desktop build or a published release.
+#
+# `pyside6-android-deploy` writes a buildozer.spec and then deletes it, along with
+# the Gradle project, at the end of every run; python-for-android rebuilds the
+# manifest from that spec each time. So the Android pieces are added to the spec
+# by scripts/configure_android_build.py and the APK is built by buildozer itself,
+# instead of editing a generated project that would only be thrown away.
 
 on:
   workflow_dispatch:
@@ -16,10 +20,16 @@ on:
           - aarch64
           - x86_64
 
+env:
+  PYSIDE_VERSION: "6.12.1"
+  # Qt for Python 6.12 requires NDK r28c; python-for-android needs the same one.
+  NDK_PACKAGE: "28.2.13676358"
+  ANDROID_API: "35"
+
 jobs:
   apk:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -36,24 +46,29 @@ jobs:
 
       - name: Install Android packages
         run: |
-          sdkmanager --install "platform-tools" "platforms;android-34" \
-            "build-tools;35.0.0" "ndk;26.1.10909125"
-          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/26.1.10909125" >> "$GITHUB_ENV"
+          sdkmanager --install "platform-tools" "platforms;android-$ANDROID_API" \
+            "build-tools;35.0.0" "ndk;$NDK_PACKAGE"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/$NDK_PACKAGE" >> "$GITHUB_ENV"
 
       - name: Install build tools
         run: |
           python -m pip install --upgrade pip
-          pip install "pyside6==6.8.2" buildozer cython
+          pip install "pyside6==$PYSIDE_VERSION" buildozer cython
           pip install qtpip
 
       - name: Fetch the Android wheels
+        # qtpip has no output-directory option: it downloads into the directory
+        # it is run from.
         run: |
+          set -euo pipefail
           mkdir -p wheels
-          qtpip download PySide6 --android --arch "${{ inputs.arch }}" --outdir wheels
-          ls -l wheels
+          cd wheels
+          qtpip download PySide6 --android --arch "${{ inputs.arch }}"
+          ls -l
 
-      - name: First pass, which generates the build files
-        continue-on-error: true
+      - name: Generate the build files
+        # --init writes pysidedeploy.spec and buildozer.spec and stops before the
+        # build; --keep-deployment-files stops the deployer deleting them again.
         run: |
           set -euo pipefail
           WHEEL_PYSIDE=$(ls wheels/PySide6-*.whl | head -1)
@@ -62,51 +77,21 @@ jobs:
             --wheel-pyside="$WHEEL_PYSIDE" \
             --wheel-shiboken="$WHEEL_SHIBOKEN" \
             --name MadDrop \
-            --main src/maddrop/__main__.py
+            --sdk-path "$ANDROID_SDK_ROOT" \
+            --ndk-path "$ANDROID_NDK_HOME" \
+            --init --keep-deployment-files
 
-      - name: Grant the network permissions the app needs
-        run: |
-          set -euo pipefail
-          SPEC=$(find . -name buildozer.spec | head -1)
-          echo "spec: $SPEC"
-          python - "$SPEC" <<'PY'
-          import pathlib
-          import sys
-
-          wanted = (
-              "INTERNET,ACCESS_NETWORK_STATE,"
-              "ACCESS_WIFI_STATE,CHANGE_WIFI_MULTICAST_STATE"
-          )
-          path = pathlib.Path(sys.argv[1])
-          lines = [
-              line
-              for line in path.read_text().splitlines()
-              if not line.strip().startswith("android.permissions")
-          ]
-          lines.append("android.permissions = " + wanted)
-          path.write_text("\n".join(lines) + "\n")
-          print("android.permissions =", wanted)
-          PY
-
-      - name: Add the background service and the maddrop:// link
-        # The first pass generated the Gradle project; a foreground service and
-        # an intent filter can only be added there, not in buildozer.spec.
-        run: python scripts/patch_android_project.py
+      - name: Add the activity, service and maddrop:// link to the spec
+        run: python scripts/configure_android_build.py
 
       - name: Build the APK
-        run: |
-          set -euo pipefail
-          WHEEL_PYSIDE=$(ls wheels/PySide6-*.whl | head -1)
-          WHEEL_SHIBOKEN=$(ls wheels/shiboken6-*.whl | head -1)
-          pyside6-android-deploy \
-            --wheel-pyside="$WHEEL_PYSIDE" \
-            --wheel-shiboken="$WHEEL_SHIBOKEN" \
-            --name MadDrop \
-            --main src/maddrop/__main__.py
+        # buildozer reads the configured spec, so python-for-android renders the
+        # manifest with the service, the intent filter and the permissions.
+        run: python -m buildozer android debug
 
       - name: Check the APK still receives in the background
-        # Pass two rewrites the Gradle project, so prove the service and the
-        # maddrop:// link survived into the manifest of the APK that ships.
+        # The build regenerates the manifest from the spec, so prove the service,
+        # its permission and the maddrop:// link reached the APK that ships.
         run: |
           set -euo pipefail
           APK=$(find . -name '*.apk' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
@@ -117,13 +102,13 @@ jobs:
           echo "apk: $APK"
           AAPT2=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}" -name aapt2 -type f | sort -V | tail -1)
           "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" | tee /tmp/manifest.txt
-          for needle in 'MadDropService' '="maddrop"' 'FOREGROUND_SERVICE_DATA_SYNC'; do
+          for needle in 'MadDropService' '="maddrop"' 'FOREGROUND_SERVICE_DATA_SYNC' 'MadDropActivity'; do
             if ! grep -qF -- "$needle" /tmp/manifest.txt; then
               echo "::error::The built APK has no $needle, so it cannot receive in the background."
               exit 1
             fi
           done
-          echo "The APK carries the service, its permission and the maddrop:// link."
+          echo "The APK carries the activity, the service, its permission and the maddrop:// link."
 
       - uses: actions/upload-artifact@v4
         with:

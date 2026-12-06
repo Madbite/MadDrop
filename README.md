@@ -62,13 +62,13 @@ The certificate the address presents is pinned from then on; if it changes the a
 
 While the app is open it also runs a foreground service, so receiving keeps working with the screen off or the app in the background. A low-priority "MadDrop is ready" notification is shown for as long as that service runs; it survives rotation, and goes away when MadDrop is swiped off the screen.
 
-The build refuses to publish an APK whose manifest has lost the service, its permission or the `maddrop://` link, because the second deploy pass rewrites the generated Gradle project.
+The build is then checked: the workflow reads the manifest straight out of the built APK and fails if the activity, the service, its permission or the `maddrop://` link is missing. It works that way because python-for-android regenerates the manifest from `buildozer.spec` on every build, so anything added to the generated Gradle project alone would not survive.
 
 Received files go where the phone's Files app can see them: `Download/MadDrop` where the system still allows direct writes, otherwise `Android/media/<package>/MadDrop`, and private app storage only as a last resort.
 
-Android needs `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` and `POST_NOTIFICATIONS`. The workflow writes the first four into the generated `buildozer.spec`; `scripts/patch_android_project.py` adds the service, the last three permissions and the `maddrop://` link to the generated Gradle project between the two build passes.
+Android needs `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` and `POST_NOTIFICATIONS`. The workflow installs SDK 35 and NDK r28c, lets `pyside6-android-deploy` write its `buildozer.spec`, then `scripts/configure_android_build.py` puts all of it into that spec: the permissions, `MadDropActivity` (a `QtActivity` subclass that starts the service), the Java sources, the `maddrop://` intent filter and the service declaration. buildozer then builds one APK from that spec.
 
-Still unproven because no device was available: the APK has never been built, installed or run here, no QR code has been scanned by a real camera, and the foreground service, its notification and the receive-folder choice have not been exercised on Android. Android 14 also limits `dataSync` foreground services to about six hours a day.
+Still unproven because no device or Android SDK was available here: the APK has never been built, installed or run, no QR code has been scanned by a real camera, and the foreground service, its notification and the receive-folder choice have not been exercised on Android. The first Actions run is the real test. Android 14 also limits `dataSync` foreground services to about six hours a day.
 
 ## Accounts and Premium
 
@@ -119,6 +119,7 @@ A flagged file is reported, never deleted, so nothing is lost by accident.
 - `src/maddrop/ui/main_window.py` — native desktop interface
 - `src/maddrop/ui/swipe.py` — swipe-to-send rail and the flying file animation
 - `scripts/build_windows.ps1` and `scripts/MadDrop.iss` — Windows app and installer build
+- `main.py`, `android/` and `scripts/configure_android_build.py` — Android entry point, Java activity and service, intent filter, and the buildozer.spec wiring
 - `src/maddrop/assets/` — MadDrop app and installer icons
 - `tests/` — protocol checks and a local TLS transfer test
 

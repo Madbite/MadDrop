@@ -28,10 +28,23 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}".TrimStart('v')
+
+          # A pattern that matches nothing must stop the build, not quietly leave
+          # a null behind: an empty value would compare unequal but a null inside
+          # the hashtable crashes the comparison and lets the step pass.
+          function Get-Version([string] $Path, [string] $Pattern) {
+            $match = Select-String -Path $Path -Pattern $Pattern | Select-Object -First 1
+            if (-not $match) {
+              Write-Host "::error file=$Path::No version line matched $Pattern"
+              throw "Could not find the version in $Path, so it cannot be compared with the tag."
+            }
+            $match.Matches[0].Groups[1].Value
+          }
+
           $fields = [ordered]@{
-            'pyproject.toml'          = (Select-String -Path pyproject.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-            'src/maddrop/__init__.py' = (Select-String -Path src/maddrop/__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
-            'scripts/MadDrop.iss'     = (Select-String -Path scripts/MadDrop.iss -Pattern '#define AppVersion "([^"]+)"').Matches[0].Groups[1].Value
+            'pyproject.toml'          = Get-Version 'pyproject.toml' '^version = "([^"]+)"'
+            'src/maddrop/__init__.py' = Get-Version 'src/maddrop/__init__.py' '__version__ = "([^"]+)"'
+            'scripts/MadDrop.iss'     = Get-Version 'scripts/MadDrop.iss' '#define AppVersion "([^"]+)"'
           }
           $wrong = $fields.GetEnumerator() | Where-Object { $_.Value -ne $tag }
           if ($wrong) {
